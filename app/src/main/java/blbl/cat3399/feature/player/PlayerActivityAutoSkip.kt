@@ -29,7 +29,7 @@ import org.json.JSONObject
 
 private const val AUTO_SKIP_LOG_TAG = "PlayerAutoSkip"
 private const val AUTO_RESUME_LOG_TAG = "PlayerAutoResume"
-private const val AUTO_RESUME_FALLBACK_TIMEOUT_MS = 1_200L
+private const val AUTO_RESUME_FALLBACK_TIMEOUT_MS = 3_000L
 
 internal fun PlayerActivity.autoSkipCategoryLabel(category: String?): String {
     val c = category?.trim().orEmpty()
