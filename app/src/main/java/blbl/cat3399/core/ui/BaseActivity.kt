@@ -5,8 +5,13 @@ import android.content.Context
 import android.os.BadParcelableException
 import android.os.Bundle
 import android.os.Build
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import blbl.cat3399.core.log.AppLog
+import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.theme.ThemePresets
 
 open class BaseActivity : AppCompatActivity() {
@@ -26,6 +31,23 @@ open class BaseActivity : AppCompatActivity() {
         restoredState = sanitizeSavedInstanceState(savedInstanceState)
         super.onCreate(restoredState)
         createdUiScaleFactor = UiScale.factor(this)
+        applySystemBarInsetsPadding()
+    }
+
+    private fun applySystemBarInsetsPadding() {
+        val window = window ?: return
+        val content = window.findViewById<View>(android.R.id.content) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val fullscreen = runCatching { BiliClient.prefs.fullscreenEnabled }.getOrDefault(false)
+            if (fullscreen) {
+                v.setPadding(0, 0, 0, 0)
+            } else {
+                v.setPadding(0, bars.top, 0, bars.bottom)
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
     }
 
     override fun onResume() {
