@@ -1443,7 +1443,7 @@ object BiliApi {
     }
 
     suspend fun recommend(
-        freshIdx: Int = 1,
+        freshIdx: Int = 0,
         ps: Int = 20,
         fetchRow: Int = 1,
     ): List<VideoCard> =

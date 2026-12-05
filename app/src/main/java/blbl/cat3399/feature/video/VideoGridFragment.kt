@@ -515,7 +515,12 @@ class VideoGridFragment : Fragment(), RefreshKeyHandler, TabSwitchFocusTarget {
     ): FetchedPage {
         return when (source) {
             SRC_RECOMMEND -> {
-                val items = BiliApi.recommend(freshIdx = key.page, ps = ps, fetchRow = key.recommendFetchRow)
+                val items =
+                    BiliApi.recommend(
+                        freshIdx = (key.page - 1).coerceAtLeast(0),
+                        ps = ps,
+                        fetchRow = key.recommendFetchRow,
+                    )
                 FetchedPage(
                     items = items,
                     nextKey =

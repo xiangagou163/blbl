@@ -95,11 +95,13 @@ internal class WebVideoApi(
                 path = "/x/web-interface/wbi/index/top/feed/rcmd",
                 params =
                     mapOf(
+                        "version" to "1",
+                        "feed_version" to "V8",
+                        "homepage_ver" to "1",
                         "ps" to request.ps.toString(),
                         "fresh_idx" to request.freshIdx.toString(),
-                        "fresh_idx_1h" to request.freshIdx.toString(),
-                        "fetch_row" to request.fetchRow.toString(),
-                        "feed_version" to "V8",
+                        "brush" to request.freshIdx.toString(),
+                        "fresh_type" to "4",
                     ),
                 keys = keys,
             )
