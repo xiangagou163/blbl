@@ -126,6 +126,7 @@ class PlayerActivity : BaseActivity() {
     internal val upFollowActionInFlight: Boolean get() = if (::upQuickCard.isInitialized) upQuickCard.followActionInFlight else false
 
     internal var player: BlblPlayerEngine? = null
+    private var mediaSession: PlayerMediaSession? = null
     private var ijkRenderView: View? = null
     private var ijkTextureSurface: Surface? = null
     internal var pendingStartPositionMs: Long? = null
@@ -909,6 +910,19 @@ class PlayerActivity : BaseActivity() {
         player = engine
         applyRenderForEngine(engine, prefs)
         val exo = (engine as? ExoPlayerEngine)?.exoPlayer
+        if (exo != null) {
+            mediaSession =
+                PlayerMediaSession(
+                    context = this,
+                    player = exo,
+                    onSeekToNext = { playNextByPlaybackMode(userInitiated = true) },
+                    onSeekToPrevious = {
+                        if ((player?.currentPosition ?: 0L) > MEDIA_SESSION_PREVIOUS_RESTART_THRESHOLD_MS) {
+                            player?.seekTo(0L)
+                        }
+                    },
+                )
+        }
         trace?.log("player:created", "kind=${engine.kind.prefValue}")
         binding.danmakuView.setPositionProvider { player?.currentPosition ?: 0L }
         binding.danmakuView.setIsPlayingProvider { player?.isPlaying == true }
@@ -1986,6 +2000,8 @@ class PlayerActivity : BaseActivity() {
         if (exitTraceStartAtMs > 0L) {
             exitTraceLog("onDestroy:preRelease", "cost=${preReleaseCostMs}ms")
         }
+        mediaSession?.release()
+        mediaSession = null
         trace?.log("exo:release:start")
         val releaseStart = SystemClock.elapsedRealtime()
         player?.release()
@@ -3781,6 +3797,7 @@ class PlayerActivity : BaseActivity() {
 
     companion object {
         private const val HIGH_SPEC_FALLBACK_MAX_ATTEMPTS = 3
+        private const val MEDIA_SESSION_PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
         private const val EXIT_TRACE_PREFIX = "EXIT_TRACE"
         const val EXTRA_BVID = "bvid"
         const val EXTRA_CID = "cid"
