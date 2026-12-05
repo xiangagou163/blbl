@@ -8,6 +8,13 @@ internal data class EngineCapabilities(
     val subtitlesSupported: Boolean,
 )
 
+internal enum class QualitySelectResult {
+    ACCEPTED,
+    NOT_SEAMLESS,
+    NOT_AVAILABLE,
+    DECODER_UNSUPPORTED,
+}
+
 internal sealed interface PlaybackSource {
     data class Vod(
         val playable: Playable,
@@ -44,7 +51,7 @@ internal interface BlblPlayerEngine {
     val isSeamlessQualitySource: Boolean
         get() = false
 
-    fun selectVideoQuality(qn: Int): Boolean = false
+    fun selectVideoQuality(qn: Int): QualitySelectResult = QualitySelectResult.NOT_SEAMLESS
 
     var repeatMode: Int
 
