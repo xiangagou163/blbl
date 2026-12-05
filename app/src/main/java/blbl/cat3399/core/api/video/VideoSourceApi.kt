@@ -29,8 +29,29 @@ data class VideoPopularRequest(
 
 data class VideoRegionRankRequest(
     val rid: Int,
+    val keyword: String? = null,
     val pn: Int = 1,
     val ps: Int = 20,
+)
+
+data class VideoWeeklySeries(
+    val number: Int,
+    val subject: String,
+    val label: String?,
+    val shareTitle: String?,
+    val coverUrl: String?,
+)
+
+data class VideoWeeklySeriesRequest(
+    val number: Int? = null,
+)
+
+data class VideoWeeklySeriesPage(
+    val source: BiliApiSource,
+    val request: VideoWeeklySeriesRequest,
+    val series: List<VideoWeeklySeries>,
+    val current: VideoWeeklySeries,
+    val items: List<VideoCard>,
 )
 
 data class VideoDynamicTagRequest(
@@ -203,6 +224,8 @@ internal interface VideoSourceApi : BiliApiSourceProvider {
 
     suspend fun regionRank(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest>
 
+    suspend fun weeklySeries(request: VideoWeeklySeriesRequest): VideoWeeklySeriesPage
+
     suspend fun dynamicTag(request: VideoDynamicTagRequest): VideoCardPage<VideoDynamicTagRequest>
 
     suspend fun archiveRelated(request: ArchiveRelatedRequest): ArchiveRelatedPage
@@ -242,6 +265,9 @@ internal class VideoApiSources(
 
     suspend fun regionRank(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest> =
         selector.providerFor(BiliApiCapability.VIDEO_REGION_RANK).regionRank(request)
+
+    suspend fun weeklySeries(request: VideoWeeklySeriesRequest): VideoWeeklySeriesPage =
+        selector.providerFor(BiliApiCapability.VIDEO_WEEKLY_SERIES).weeklySeries(request)
 
     suspend fun dynamicTag(request: VideoDynamicTagRequest): VideoCardPage<VideoDynamicTagRequest> =
         selector.providerFor(BiliApiCapability.VIDEO_DYNAMIC_TAG).dynamicTag(request)
@@ -297,6 +323,8 @@ internal object VideoApiGateway {
 
     suspend fun regionRank(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest> =
         sources.regionRank(request)
+
+    suspend fun weeklySeries(request: VideoWeeklySeriesRequest): VideoWeeklySeriesPage = sources.weeklySeries(request)
 
     suspend fun dynamicTag(request: VideoDynamicTagRequest): VideoCardPage<VideoDynamicTagRequest> =
         sources.dynamicTag(request)

@@ -217,14 +217,26 @@ class RegionDetailActivity : BaseActivity() {
             try {
                 var targetPage = page
                 var loadedPage: Pair<List<VideoCard>, Boolean>? = null
+                var emptyPages = 0
                 while (loadedPage == null) {
-                    val res = BiliApi.regionRankPage(rid = rid, pn = targetPage, ps = 24)
+                    val res =
+                        BiliApi.regionRankPage(
+                            rid = rid,
+                            pn = targetPage,
+                            ps = 24,
+                            keyword = title.ifBlank { blbl.cat3399.feature.category.CategoryZones.findByRid(rid)?.title.orEmpty() },
+                        )
                     if (token != requestToken) return@launch
                     val hasMore = res.hasMore
                     val visibleItems = VideoCardVisibilityFilter.filterVisibleFresh(res.items, loadedStableKeys)
                     targetPage++
-                    if (visibleItems.isNotEmpty() || !hasMore || res.items.isEmpty()) {
+                    if (visibleItems.isNotEmpty() || !hasMore) {
                         loadedPage = visibleItems to hasMore
+                    } else {
+                        emptyPages++
+                        if (emptyPages >= MAX_EMPTY_PAGES) {
+                            loadedPage = emptyList<VideoCard>() to false
+                        }
                     }
                 }
                 val (visibleItems, hasMore) = checkNotNull(loadedPage)
@@ -328,7 +340,13 @@ class RegionDetailActivity : BaseActivity() {
             hasMoreProvider = { !endReached },
         ) { targetPage ->
             val pageNum = targetPage.coerceAtLeast(1)
-            val res = BiliApi.regionRankPage(rid = rid, pn = pageNum, ps = 24)
+            val res =
+                BiliApi.regionRankPage(
+                    rid = rid,
+                    pn = pageNum,
+                    ps = 24,
+                    keyword = title.ifBlank { blbl.cat3399.feature.category.CategoryZones.findByRid(rid)?.title.orEmpty() },
+                )
             VideoCardPlaylistPage(
                 cards = res.items,
                 nextCursor = pageNum + 1,
@@ -338,6 +356,8 @@ class RegionDetailActivity : BaseActivity() {
         }
 
     companion object {
+        private const val MAX_EMPTY_PAGES = 3
+
         const val EXTRA_RID: String = "rid"
         const val EXTRA_TITLE: String = "title"
     }

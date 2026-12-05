@@ -30,10 +30,15 @@ import blbl.cat3399.core.api.video.VideoTagsPage
 import blbl.cat3399.core.api.video.VideoTagsRequest
 import blbl.cat3399.core.api.video.UgcSeasonArchivesPage
 import blbl.cat3399.core.api.video.UgcSeasonArchivesRequest
+import blbl.cat3399.core.api.video.VideoWeeklySeries
+import blbl.cat3399.core.api.video.VideoWeeklySeriesPage
+import blbl.cat3399.core.api.video.VideoWeeklySeriesRequest
+import blbl.cat3399.core.api.video.RegionTid
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.net.WbiSigner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +53,7 @@ internal class WebVideoApi(
             BiliApiCapability.VIDEO_RECOMMEND,
             BiliApiCapability.VIDEO_POPULAR,
             BiliApiCapability.VIDEO_REGION_RANK,
+            BiliApiCapability.VIDEO_WEEKLY_SERIES,
             BiliApiCapability.VIDEO_DYNAMIC_TAG,
             BiliApiCapability.VIDEO_ARCHIVE_RELATED,
             BiliApiCapability.VIDEO_PLAY_URL_UGC,
@@ -129,10 +135,21 @@ internal class WebVideoApi(
     }
 
     override suspend fun regionRank(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest> {
-        val safeRid = request.rid.takeIf { it > 0 } ?: error("region_rank_invalid_rid")
+        val requestedRid = request.rid.takeIf { it > 0 } ?: error("region_rank_invalid_rid")
+        val safeRid = RegionTid.rankRidForLegacyTid(requestedRid) ?: requestedRid
         val safePn = request.pn.coerceAtLeast(1)
         val safePs = request.ps.coerceIn(1, 50)
         val safeRequest = request.copy(rid = safeRid, pn = safePn, ps = safePs)
+
+        transport.ensureSearchCookies()
+        try {
+            val page = regionFeedPage(safeRequest)
+            if (page.items.isNotEmpty()) return page
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            AppLog.w(TAG, "region feed failed rid=$safeRid pn=$safePn; trying fallback", t)
+        }
+
         if (safePn > 1) {
             return VideoCardPage(
                 source = source,
@@ -144,12 +161,138 @@ internal class WebVideoApi(
             )
         }
 
+        if (safeRequest.keyword?.trim().orEmpty().isNotBlank()) {
+            try {
+                val page = regionSearchPage(safeRequest)
+                if (page.items.isNotEmpty()) return page
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.w(TAG, "region search failed rid=$safeRid pn=$safePn; fallback to ranking", t)
+            }
+        }
+
+        return regionRankingPage(safeRequest)
+    }
+
+    private suspend fun regionFeedPage(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest> {
+        val pageSize = request.ps.coerceIn(1, 20)
+        repeat(3) { attempt ->
+            val url =
+                transport.withQuery(
+                    "https://api.bilibili.com/x/web-interface/region/feed/rcmd",
+                    mapOf(
+                        "display_id" to request.pn.toString(),
+                        "request_cnt" to pageSize.toString(),
+                        "from_region" to request.rid.toString(),
+                        "device" to "web",
+                        "plat" to "30",
+                    ),
+                )
+            val json = transport.getJson(url)
+            val code = json.optInt("code", 0)
+            if (code == 62013) {
+                AppLog.w(TAG, "region feed exhausted rid=${request.rid} pn=${request.pn} attempt=${attempt + 1}")
+                if (attempt < 2) delay(250)
+                return@repeat
+            }
+            checkApiCode(json)
+            val data = json.optJSONObject("data") ?: JSONObject()
+            val archives = data.optJSONArray("archives") ?: JSONArray()
+            val items = withContext(Dispatchers.Default) { mapper.parseRegionFeedCards(archives) }
+            AppLog.d(
+                TAG,
+                "regionFeed rid=${request.rid} pn=${request.pn} ps=$pageSize items=${items.size}",
+            )
+            return VideoCardPage(
+                source = source,
+                request = request.copy(ps = pageSize),
+                items = items,
+                page = request.pn,
+                hasMore = items.isNotEmpty(),
+                total = 0,
+            )
+        }
+        return VideoCardPage(
+            source = source,
+            request = request,
+            items = emptyList(),
+            page = request.pn,
+            hasMore = false,
+            total = 0,
+        )
+    }
+
+    private suspend fun regionSearchPage(
+        request: VideoRegionRankRequest,
+        allowRetry: Boolean = true,
+    ): VideoCardPage<VideoRegionRankRequest> {
+        val keyword = request.keyword?.trim().orEmpty()
+        if (keyword.isBlank()) {
+            throw BiliApiException(apiCode = -400, apiMessage = "region keyword required")
+        }
+        transport.ensureSearchCookies()
+        val keys = transport.ensureWbiKeys()
+        val searchTid = RegionTid.rankRidToLegacyTid[request.rid] ?: request.rid.takeIf { it < 1000 }
+        val params =
+            buildMap {
+                put("search_type", "video")
+                put("keyword", keyword)
+                put("order", "pubdate")
+                put("page", request.pn.toString())
+                put("page_size", request.ps.toString())
+                searchTid?.let { put("tids", it.toString()) }
+            }
+        val url =
+            transport.signedWbiUrl(
+                path = "/x/web-interface/wbi/search/type",
+                params = params,
+                keys = keys,
+            )
+        val json = transport.getJson(url)
+        val code = json.optInt("code", 0)
+        if (code != 0) {
+            val msg = json.optString("message", json.optString("msg", ""))
+            if (code == -412 && allowRetry) {
+                transport.ensureSearchCookies(force = true)
+                return regionSearchPage(request = request, allowRetry = false)
+            }
+            throw BiliApiException(apiCode = code, apiMessage = msg)
+        }
+
+        val data = json.optJSONObject("data") ?: JSONObject()
+        val result = data.optJSONArray("result") ?: JSONArray()
+        val page = data.optInt("page", request.pn).coerceAtLeast(1)
+        val pages = data.optInt("numPages", 0)
+        val total = data.optInt("numResults", 0)
+        val items = withContext(Dispatchers.Default) { mapper.parseVideoCards(result) }
+        val hasMore =
+            items.isNotEmpty() &&
+                if (pages > 0) {
+                    page < pages
+                } else {
+                    items.size >= request.ps
+                }
+        AppLog.d(
+            TAG,
+            "regionSearch rid=${request.rid} keyword=$keyword pn=$page ps=${request.ps} items=${items.size} pages=$pages total=$total raw=${result.length()}",
+        )
+        return VideoCardPage(
+            source = source,
+            request = request.copy(pn = page),
+            items = items,
+            page = page,
+            hasMore = hasMore,
+            total = total,
+        )
+    }
+
+    private suspend fun regionRankingPage(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest> {
         transport.ensurePgcPlayCookieMaintenance()
         val keys = transport.ensureWbiKeys()
         val url =
             transport.signedWbiUrl(
                 path = "/x/web-interface/ranking/v2",
-                params = mapOf("rid" to safeRid.toString(), "type" to "all"),
+                params = mapOf("rid" to request.rid.toString(), "type" to "all"),
                 keys = keys,
             )
         val json =
@@ -160,7 +303,65 @@ internal class WebVideoApi(
             )
         checkApiCode(json)
         val data = json.optJSONObject("data") ?: JSONObject()
-        return withContext(Dispatchers.Default) { mapper.parseRegionRankPage(data = data, request = safeRequest) }
+        return withContext(Dispatchers.Default) { mapper.parseRegionRankPage(data = data, request = request) }
+    }
+
+    override suspend fun weeklySeries(request: VideoWeeklySeriesRequest): VideoWeeklySeriesPage {
+        transport.ensureSearchCookies()
+        val weeks = fetchWeeklySeries()
+        val current =
+            request.number?.let { number -> weeks.firstOrNull { it.number == number } }
+                ?: weeks.firstOrNull()
+                ?: throw BiliApiException(apiCode = -404, apiMessage = "weekly series empty")
+        val url =
+            transport.withQuery(
+                "https://api.bilibili.com/x/web-interface/popular/series/one",
+                mapOf("number" to current.number.toString()),
+            )
+        val json = getWeeklyJsonWithRiskRetry(url)
+        checkApiCode(json)
+        val itemsJson = json.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+        val items = withContext(Dispatchers.Default) { mapper.parseVideoCards(itemsJson) }
+        AppLog.d(TAG, "weeklySeries number=${current.number} weeks=${weeks.size} items=${items.size}")
+        return VideoWeeklySeriesPage(
+            source = source,
+            request = request,
+            series = weeks,
+            current = current,
+            items = items,
+        )
+    }
+
+    private suspend fun fetchWeeklySeries(): List<VideoWeeklySeries> {
+        val url = "https://api.bilibili.com/x/web-interface/popular/series/list"
+        val json = getWeeklyJsonWithRiskRetry(url)
+        checkApiCode(json)
+        val list = json.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+        return withContext(Dispatchers.Default) {
+            val out = ArrayList<VideoWeeklySeries>(list.length())
+            for (i in 0 until list.length()) {
+                val obj = list.optJSONObject(i) ?: continue
+                val number = obj.optInt("number", 0).takeIf { it > 0 } ?: continue
+                out +=
+                    VideoWeeklySeries(
+                        number = number,
+                        subject = obj.optString("subject", "").trim().ifBlank { "第${number}期" },
+                        label = obj.optString("label", "").trim().takeIf { it.isNotBlank() },
+                        shareTitle = obj.optString("share_title", "").trim().takeIf { it.isNotBlank() },
+                        coverUrl = obj.optString("cover", "").trim().takeIf { it.isNotBlank() },
+                    )
+            }
+            out
+        }
+    }
+
+    private suspend fun getWeeklyJsonWithRiskRetry(url: String): JSONObject {
+        val json = transport.getJson(url)
+        val code = json.optInt("code", 0)
+        if (code != -352 && code != -412) return json
+        transport.ensureSearchCookies(force = true)
+        delay(400)
+        return transport.getJson(url)
     }
 
     override suspend fun dynamicTag(request: VideoDynamicTagRequest): VideoCardPage<VideoDynamicTagRequest> {

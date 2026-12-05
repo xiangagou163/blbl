@@ -13,6 +13,8 @@ internal interface WebVideoApiTransport {
 
     suspend fun ensurePgcPlayCookieMaintenance()
 
+    suspend fun ensureSearchCookies(force: Boolean = false)
+
     fun signedWbiUrl(
         path: String,
         params: Map<String, String>,
@@ -50,6 +52,11 @@ internal object BiliClientWebVideoApiTransport : WebVideoApiTransport {
     override suspend fun ensurePgcPlayCookieMaintenance() {
         WebCookieMaintainer.ensureWebFingerprintCookies()
         WebCookieMaintainer.ensureDailyMaintenance()
+    }
+
+    override suspend fun ensureSearchCookies(force: Boolean) {
+        if (!force && !cookieValue("buvid3").isNullOrBlank()) return
+        runCatching { BiliClient.getBytes("https://www.bilibili.com/") }
     }
 
     override fun signedWbiUrl(

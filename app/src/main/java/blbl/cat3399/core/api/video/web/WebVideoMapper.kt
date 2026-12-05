@@ -161,6 +161,36 @@ internal class WebVideoMapper(
         )
     }
 
+    fun parseRegionFeedCards(archives: JSONArray): List<VideoCard> {
+        val out = ArrayList<VideoCard>(archives.length())
+        for (i in 0 until archives.length()) {
+            val obj = archives.optJSONObject(i) ?: continue
+            val goto = obj.optString("goto", "").trim()
+            if (goto.isNotBlank() && goto != "av") continue
+            val bvid = obj.optString("bvid", "").trim()
+            if (bvid.isBlank()) continue
+            val author = obj.optJSONObject("author") ?: JSONObject()
+            val stat = obj.optJSONObject("stat") ?: JSONObject()
+            out +=
+                VideoCard(
+                    bvid = bvid,
+                    cid = obj.optLong("cid").takeIf { it > 0L },
+                    aid = obj.optLong("aid").takeIf { it > 0L },
+                    title = obj.optString("title", "").trim(),
+                    coverUrl = obj.optString("cover", "").trim(),
+                    durationSec = obj.optInt("duration", 0).coerceAtLeast(0),
+                    ownerName = author.optString("name", "").trim(),
+                    ownerFace = null,
+                    ownerMid = author.optLong("mid").takeIf { it > 0L },
+                    view = stat.optLong("view").takeIf { it > 0L },
+                    danmaku = stat.optLong("danmaku").takeIf { it > 0L },
+                    pubDate = obj.optLong("pubdate").takeIf { it > 0L },
+                    pubDateText = null,
+                )
+        }
+        return out
+    }
+
     fun parseDynamicTagPage(
         data: JSONObject,
         request: VideoDynamicTagRequest,

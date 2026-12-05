@@ -318,7 +318,7 @@ object CustomPageTabRegistry {
                     tabTitle = zone.title,
                     groupKey = GROUP_CATEGORY,
                     itemOrder = categoryOrderForRid(rid),
-                    createFragment = { VideoGridFragment.newRegion(rid) },
+                    createFragment = { VideoGridFragment.newRegion(rid = rid, keyword = zone.title) },
                 )
             }
 

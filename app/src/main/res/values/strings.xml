@@ -6,6 +6,7 @@
     <string name="tab_bangumi">番剧</string>
     <string name="tab_cinema">影视</string>
     <string name="tab_popular">热门</string>
+    <string name="tab_weekly">每周必看</string>
     <string name="tab_bangumi_calendar">新番日历</string>
     <string name="bangumi_calendar_year_format">%1$d年</string>
     <string name="bangumi_calendar_previous_year">上一年</string>

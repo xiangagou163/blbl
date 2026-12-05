@@ -434,6 +434,7 @@ private fun PlayerActivity.ensureRecommendCardsLoaded() {
             } finally {
                 if (token == relatedVideosFetchToken) relatedVideosFetchJob = null
                 if (currentBvid.trim() == requestBvid) refreshPlayerInfoPanelContent()
+                if (currentBvid.trim() == requestBvid) maybePreloadAutoNextStream()
                 if (isBottomCardPanelVisible() && bottomCardPanelKind == PlayerVideoListKind.RECOMMEND && currentBvid.trim() == requestBvid) {
                     refreshBottomCardPanelContent(requestFocus = shouldRequestBottomPanelContentFocusAfterAsyncUpdate(kind = PlayerVideoListKind.RECOMMEND))
                 }

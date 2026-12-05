@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.MarginLayoutParams
 import androidx.core.view.isVisible
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import blbl.cat3399.R
 import blbl.cat3399.core.image.ImageLoader
@@ -53,13 +54,46 @@ class VideoCardAdapter(
     }
 
     fun submit(list: List<VideoCard>) {
+        if (items == list) return
+        val oldItems = items.toList()
+        val newItems = list.toList()
+        if (newItems.map(::stableKeyFor).toSet().size != newItems.size) {
+            items.clear()
+            items.addAll(newItems)
+            resetExpandedIfMissing()
+            notifyDataSetChanged()
+            return
+        }
+
+        val diff =
+            DiffUtil.calculateDiff(
+                object : DiffUtil.Callback() {
+                    override fun getOldListSize(): Int = oldItems.size
+
+                    override fun getNewListSize(): Int = newItems.size
+
+                    override fun areItemsTheSame(
+                        oldPosition: Int,
+                        newPosition: Int,
+                    ): Boolean = stableKeyFor(oldItems[oldPosition]) == stableKeyFor(newItems[newPosition])
+
+                    override fun areContentsTheSame(
+                        oldPosition: Int,
+                        newPosition: Int,
+                    ): Boolean = oldItems[oldPosition] == newItems[newPosition]
+                },
+            )
         items.clear()
-        items.addAll(list)
+        items.addAll(newItems)
+        resetExpandedIfMissing()
+        diff.dispatchUpdatesTo(this)
+    }
+
+    private fun resetExpandedIfMissing() {
         if (expandedCardStableKey != null && items.none { stableKeyFor(it) == expandedCardStableKey }) {
             expandedCardStableKey = null
             selectedActionIndex = 0
         }
-        notifyDataSetChanged()
     }
 
     fun append(list: List<VideoCard>) {

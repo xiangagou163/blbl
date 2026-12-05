@@ -3,6 +3,7 @@ package blbl.cat3399.feature.dynamic
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import blbl.cat3399.core.image.ImageLoader
 import blbl.cat3399.core.image.ImageUrl
@@ -36,22 +37,44 @@ class FollowingAdapter(
 
     fun submit(list: List<FollowingUi>, selected: Long = MID_ALL) {
         val prevSelected = selectedMid
-        val sameItems =
-            items.size == list.size &&
-                items.indices.all { idx -> items[idx] == list[idx] }
-
         selectedMid = selected
-        if (sameItems) {
-            val prevPos = items.indexOfFirst { it.mid == prevSelected }
-            val newPos = items.indexOfFirst { it.mid == selectedMid }
-            if (prevPos >= 0) notifyItemChanged(prevPos)
-            if (newPos >= 0 && newPos != prevPos) notifyItemChanged(newPos)
+        if (items == list) {
+            notifySelectionChanged(prevSelected, selected)
             return
         }
 
+        val oldItems = items.toList()
+        val newItems = list.toList()
+        val diff =
+            DiffUtil.calculateDiff(
+                object : DiffUtil.Callback() {
+                    override fun getOldListSize(): Int = oldItems.size
+
+                    override fun getNewListSize(): Int = newItems.size
+
+                    override fun areItemsTheSame(
+                        oldPosition: Int,
+                        newPosition: Int,
+                    ): Boolean = oldItems[oldPosition].mid == newItems[newPosition].mid
+
+                    override fun areContentsTheSame(
+                        oldPosition: Int,
+                        newPosition: Int,
+                    ): Boolean = oldItems[oldPosition] == newItems[newPosition]
+                },
+            )
         items.clear()
-        items.addAll(list)
-        notifyDataSetChanged()
+        items.addAll(newItems)
+        diff.dispatchUpdatesTo(this)
+        notifySelectionChanged(prevSelected, selected)
+    }
+
+    private fun notifySelectionChanged(prevSelected: Long, selected: Long) {
+        if (prevSelected == selected) return
+        val prevPos = items.indexOfFirst { it.mid == prevSelected }
+        val newPos = items.indexOfFirst { it.mid == selected }
+        if (prevPos >= 0) notifyItemChanged(prevPos)
+        if (newPos >= 0 && newPos != prevPos) notifyItemChanged(newPos)
     }
 
     override fun getItemId(position: Int): Long = items[position].mid

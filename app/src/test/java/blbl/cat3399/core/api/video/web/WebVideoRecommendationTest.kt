@@ -41,6 +41,8 @@ class WebVideoRecommendationTest {
 
         override suspend fun ensurePgcPlayCookieMaintenance() = Unit
 
+        override suspend fun ensureSearchCookies(force: Boolean) = Unit
+
         override fun signedWbiUrl(
             path: String,
             params: Map<String, String>,

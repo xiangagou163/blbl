@@ -4,9 +4,12 @@ import android.os.SystemClock
 import android.view.View
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
+import blbl.cat3399.core.api.BiliApi
+import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.prefs.AppPrefs
 import blbl.cat3399.core.ui.popup.PopupHost
 import blbl.cat3399.feature.player.engine.BlblPlayerEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -125,6 +128,7 @@ internal fun PlayerActivity.clearAutoNextState(reason: String, resetUserCancella
     val wasCancelled = autoNextCancelledByUser
     val wasArmed = autoNextAfterEndedArmed
     val hadJob = autoNextAfterEndedJob != null
+    val hadPreload = autoNextPreloadJob != null || autoNextPreloadKey != null
     autoNextPending = null
     dismissAutoNextHint()
     if (resetUserCancellation) autoNextCancelledByUser = false
@@ -132,10 +136,11 @@ internal fun PlayerActivity.clearAutoNextState(reason: String, resetUserCancella
     autoNextAfterEndedToken = 0L
     autoNextAfterEndedJob?.cancel()
     autoNextAfterEndedJob = null
-    if (hadPending || hadHint || wasCancelled || wasArmed || hadJob) {
+    resetAutoNextPreload()
+    if (hadPending || hadHint || wasCancelled || wasArmed || hadJob || hadPreload) {
         trace?.log(
             "autonext:clear",
-            "reason=$reason pending=${if (hadPending) 1 else 0} hint=${if (hadHint) 1 else 0} cancelled=${if (wasCancelled) 1 else 0} armed=${if (wasArmed) 1 else 0} job=${if (hadJob) 1 else 0} reset=${if (resetUserCancellation) 1 else 0}",
+            "reason=$reason pending=${if (hadPending) 1 else 0} hint=${if (hadHint) 1 else 0} cancelled=${if (wasCancelled) 1 else 0} armed=${if (wasArmed) 1 else 0} job=${if (hadJob) 1 else 0} preload=${if (hadPreload) 1 else 0} reset=${if (resetUserCancellation) 1 else 0}",
         )
     }
 }
@@ -145,6 +150,7 @@ internal fun PlayerActivity.cancelPendingAutoNext(reason: String, markCancelledB
     val hadHint = autoNextHintVisible
     val wasArmed = autoNextAfterEndedArmed
     val hadJob = autoNextAfterEndedJob != null
+    val hadPreload = autoNextPreloadJob != null || autoNextPreloadKey != null
     autoNextPending = null
     dismissAutoNextHint()
     if (markCancelledByUser) autoNextCancelledByUser = true
@@ -152,10 +158,11 @@ internal fun PlayerActivity.cancelPendingAutoNext(reason: String, markCancelledB
     autoNextAfterEndedToken = 0L
     autoNextAfterEndedJob?.cancel()
     autoNextAfterEndedJob = null
-    if (hadPending || hadHint || wasArmed || hadJob || markCancelledByUser) {
+    resetAutoNextPreload()
+    if (hadPending || hadHint || wasArmed || hadJob || hadPreload || markCancelledByUser) {
         trace?.log(
             "autonext:cancel",
-            "reason=$reason pending=${if (hadPending) 1 else 0} hint=${if (hadHint) 1 else 0} armed=${if (wasArmed) 1 else 0} job=${if (hadJob) 1 else 0} user=${if (markCancelledByUser) 1 else 0}",
+            "reason=$reason pending=${if (hadPending) 1 else 0} hint=${if (hadHint) 1 else 0} armed=${if (wasArmed) 1 else 0} job=${if (hadJob) 1 else 0} preload=${if (hadPreload) 1 else 0} user=${if (markCancelledByUser) 1 else 0}",
         )
     }
 }
@@ -199,6 +206,100 @@ internal fun PlayerActivity.maybeWarmUpAutoNextTarget() {
 
         else -> Unit
     }
+    maybePreloadAutoNextStream()
+}
+
+private data class AutoNextPreloadTarget(
+    val bvid: String,
+    val aid: Long?,
+    val cid: Long?,
+    val epId: Long?,
+)
+
+internal fun PlayerActivity.maybePreloadAutoNextStream() {
+    val target = resolveAutoNextTargetByPlaybackMode(preloadRecommendation = false) ?: return
+    val preloadTarget =
+        when (target) {
+            is AutoNextTarget.Page ->
+                pageListItems.getOrNull(target.index)?.let {
+                    AutoNextPreloadTarget(bvid = it.bvid, aid = it.aid, cid = it.cid, epId = it.epId)
+                }
+
+            is AutoNextTarget.Parts ->
+                partsListItems.getOrNull(target.index)?.let {
+                    AutoNextPreloadTarget(bvid = it.bvid, aid = it.aid, cid = it.cid, epId = it.epId)
+                }
+
+            is AutoNextTarget.Recommend ->
+                AutoNextPreloadTarget(
+                    bvid = target.bvid,
+                    aid = target.aid,
+                    cid = target.cid,
+                    epId = null,
+                )
+        } ?: return
+    if (preloadTarget.bvid.isBlank() && preloadTarget.aid == null) return
+
+    val (qn, fnval) = playUrlParamsForSession()
+    val preloadKey =
+        listOf(
+            preloadTarget.bvid,
+            preloadTarget.aid?.toString().orEmpty(),
+            preloadTarget.cid?.toString().orEmpty(),
+            preloadTarget.epId?.toString().orEmpty(),
+            qn.toString(),
+            fnval.toString(),
+            session.preferCodec.orEmpty(),
+        ).joinToString("|")
+    if (preloadKey == autoNextPreloadKey) return
+
+    autoNextPreloadJob?.cancel()
+    autoNextPreloadKey = preloadKey
+    autoNextPreloadJob =
+        lifecycleScope.launch {
+            try {
+                val cid =
+                    preloadTarget.cid
+                        ?: if (preloadTarget.epId != null) {
+                            0L
+                        } else {
+                            try {
+                                if (preloadTarget.bvid.isNotBlank()) {
+                                    BiliApi.videoDetail(preloadTarget.bvid).cid
+                                } else {
+                                    BiliApi.videoDetail(preloadTarget.aid ?: 0L).cid
+                                }
+                            } catch (t: Throwable) {
+                                if (t is CancellationException) throw t
+                                null
+                            }
+                        }
+                if (cid == null || (cid <= 0L && preloadTarget.epId == null)) return@launch
+                requestPlayStream(
+                    bvid = preloadTarget.bvid,
+                    aid = preloadTarget.aid,
+                    cid = cid,
+                    epId = preloadTarget.epId,
+                    qn = qn,
+                    fnval = fnval,
+                    tryLook = false,
+                )
+                AppLog.d("Player", "preload auto-next ok bvid=${preloadTarget.bvid} cid=$cid")
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.w("Player", "preload auto-next failed bvid=${preloadTarget.bvid}", t)
+            } finally {
+                if (autoNextPreloadKey == preloadKey) {
+                    autoNextPreloadJob = null
+                }
+            }
+        }
+}
+
+internal fun PlayerActivity.resetAutoNextPreload() {
+    autoNextPreloadJob?.cancel()
+    autoNextPreloadJob = null
+    autoNextPreloadKey = null
 }
 
 internal fun PlayerActivity.resolveAutoNextTargetByPlaybackMode(preloadRecommendation: Boolean): AutoNextTarget? {
@@ -324,7 +425,8 @@ internal fun PlayerActivity.maybeStartAutoNextAfterEndedCountdown() {
     }
     if (autoNextAfterEndedJob != null) return
 
-    // Proactively warm up recommendations during the countdown window.
+    // Refresh stale prefetched streams during the countdown window.
+    resetAutoNextPreload()
     maybeWarmUpAutoNextTarget()
 
     val target = resolveAutoNextTargetByPlaybackMode(preloadRecommendation = true)

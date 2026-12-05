@@ -36,6 +36,8 @@ import blbl.cat3399.core.api.video.VideoShotRequest
 import blbl.cat3399.core.api.video.VideoSourceApi
 import blbl.cat3399.core.api.video.VideoTagsPage
 import blbl.cat3399.core.api.video.VideoTagsRequest
+import blbl.cat3399.core.api.video.VideoWeeklySeriesPage
+import blbl.cat3399.core.api.video.VideoWeeklySeriesRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -158,6 +160,8 @@ internal class AppVideoApi(
     override suspend fun popular(request: VideoPopularRequest): VideoCardPage<VideoPopularRequest> = notImplemented()
 
     override suspend fun regionRank(request: VideoRegionRankRequest): VideoCardPage<VideoRegionRankRequest> = notImplemented()
+
+    override suspend fun weeklySeries(request: VideoWeeklySeriesRequest): VideoWeeklySeriesPage = notImplemented()
 
     override suspend fun dynamicTag(request: VideoDynamicTagRequest): VideoCardPage<VideoDynamicTagRequest> = notImplemented()
 

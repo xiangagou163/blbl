@@ -469,6 +469,7 @@ internal fun PlayerActivity.startPlayback(
 
                 if (startFromList != PlayerVideoListKind.PARTS || partsListItems.isEmpty() || partsListIndex !in partsListItems.indices) {
                     refreshPartsListFromDetail(detail, bvid = resolvedBvid)
+                    maybePreloadAutoNextStream()
                     updateTopTitleUi(placeholder = initialTitle)
                     if (showTitleHint && !titleHintShown) {
                         titleHintShown = showPlaybackTitleHintIfFullscreen(initialTitle ?: currentMainTitle)
@@ -1063,6 +1064,7 @@ private fun PlayerActivity.applyPartsList(
     partsListUiCards = uiCards
     partsListIndex = index
     partsListContinuation = continuation
+    maybePreloadAutoNextStream()
 }
 
 internal fun PlayerActivity.handlePlaybackEnded(engine: BlblPlayerEngine) {

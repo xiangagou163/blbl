@@ -22,7 +22,7 @@ class CategoryPagerAdapter(
         return if (zone.rid == null) {
             VideoGridFragment.newPopular()
         } else {
-            VideoGridFragment.newRegion(zone.rid)
+            VideoGridFragment.newRegion(rid = zone.rid, keyword = zone.title)
         }
     }
 

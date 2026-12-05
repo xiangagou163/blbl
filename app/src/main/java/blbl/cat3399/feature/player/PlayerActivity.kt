@@ -300,6 +300,8 @@ class PlayerActivity : BaseActivity() {
     internal var autoSkipPending: PendingAutoSkip? = null
     internal var autoNextPending: AutoNextTarget? = null
     internal var autoNextCancelledByUser: Boolean = false
+    internal var autoNextPreloadJob: kotlinx.coroutines.Job? = null
+    internal var autoNextPreloadKey: String? = null
     internal var autoSkipMarkersDirty: Boolean = true
     internal var autoSkipMarkersDurationMs: Long = -1L
     internal var autoSkipMarkersShown: Boolean = false
@@ -1204,7 +1206,7 @@ class PlayerActivity : BaseActivity() {
         prefs.gaiaVgateVVoucherSavedAtMs = System.currentTimeMillis()
     }
 
-    private suspend fun requestPlayStream(
+    internal suspend fun requestPlayStream(
         bvid: String,
         aid: Long?,
         cid: Long,
@@ -1242,7 +1244,12 @@ class PlayerActivity : BaseActivity() {
                     preferCodec = session.preferCodec,
                 )
             }
-        return BiliApi.playUrl(request)
+        PlayerPlayStreamCache.get(request)?.let { return it }
+        val stream = BiliApi.playUrl(request)
+        if (stream.hasPlayableStream()) {
+            PlayerPlayStreamCache.put(request, stream)
+        }
+        return stream
     }
 
     private fun shouldAttemptTryLookFallback(stream: VideoPlayStream): Boolean {
@@ -1957,6 +1964,7 @@ class PlayerActivity : BaseActivity() {
         debugJob?.cancel()
         progressJob?.cancel()
         autoResumeJob?.cancel()
+        resetAutoNextPreload()
         autoResumeHintTimeoutJob?.cancel()
         reportProgressJob?.cancel()
         autoHideJob?.cancel()

@@ -19,6 +19,7 @@ import java.util.WeakHashMap
 
 object ImageLoader {
     private const val TAG = "ImageLoader"
+    private const val MAX_DECODE_DIMENSION = 1280
     private val placeholder = ColorDrawable(0xFF2A2A2A.toInt())
     private val inFlight = WeakHashMap<ImageView, Job>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -64,7 +65,7 @@ object ImageLoader {
         val job = scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) { BiliClient.getBytes(normalized) }
-                val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                val bmp = withContext(Dispatchers.Default) { decodeSampledBitmap(bytes) }
                 if (bmp != null) {
                     cache.put(normalized, bmp)
                     if ((view.getTag(R.id.tag_image_loader_url) as? String) == normalized) {
@@ -99,5 +100,30 @@ object ImageLoader {
     private fun maxCacheBytes(): Int {
         val maxMemory = Runtime.getRuntime().maxMemory().toInt()
         return maxMemory / 16
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DECODE_DIMENSION)
+        val options =
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    internal fun calculateInSampleSize(
+        width: Int,
+        height: Int,
+        maxDimension: Int,
+    ): Int {
+        if (width <= 0 || height <= 0 || maxDimension <= 0) return 1
+        var sample = 1
+        while (width / sample > maxDimension || height / sample > maxDimension) {
+            sample *= 2
+        }
+        return sample
     }
 }

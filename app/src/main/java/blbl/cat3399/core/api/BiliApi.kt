@@ -41,6 +41,8 @@ import blbl.cat3399.core.api.video.VideoShotInfo
 import blbl.cat3399.core.api.video.VideoShotRequest
 import blbl.cat3399.core.api.video.VideoSubtitle
 import blbl.cat3399.core.api.video.VideoTagsRequest
+import blbl.cat3399.core.api.video.VideoWeeklySeriesPage
+import blbl.cat3399.core.api.video.VideoWeeklySeriesRequest
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.net.PiliWebHeaders
 import blbl.cat3399.core.net.WebCookieMaintainer
@@ -1461,17 +1463,25 @@ object BiliApi {
             .popular(VideoPopularRequest(pn = pn, ps = ps))
             .toHasMorePage()
 
-    suspend fun regionRank(rid: Int, pn: Int = 1, ps: Int = 20): List<VideoCard> =
-        regionRankPage(rid = rid, pn = pn, ps = ps).items
+    suspend fun regionRank(
+        rid: Int,
+        pn: Int = 1,
+        ps: Int = 20,
+        keyword: String? = null,
+    ): List<VideoCard> = regionRankPage(rid = rid, pn = pn, ps = ps, keyword = keyword).items
 
     suspend fun regionRankPage(
         rid: Int,
         pn: Int = 1,
         ps: Int = 20,
+        keyword: String? = null,
     ): HasMorePage<VideoCard> =
         VideoApiGateway
-            .regionRank(VideoRegionRankRequest(rid = rid, pn = pn, ps = ps))
+            .regionRank(VideoRegionRankRequest(rid = rid, keyword = keyword, pn = pn, ps = ps))
             .toHasMorePage()
+
+    suspend fun weeklySeries(number: Int? = null): VideoWeeklySeriesPage =
+        VideoApiGateway.weeklySeries(VideoWeeklySeriesRequest(number = number))
 
     suspend fun dynamicTag(
         rid: Int,

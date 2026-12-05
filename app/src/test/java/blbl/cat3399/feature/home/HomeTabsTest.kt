@@ -5,17 +5,18 @@ import org.junit.Test
 
 class HomeTabsTest {
     @Test
-    fun emptySelectionKeepsOnlyLegacyTabsEnabledByDefault() {
-        val legacyKeys =
+    fun emptySelectionUsesDefaultTabs() {
+        val defaultKeys =
             listOf(
                 HomeTabs.KEY_RECOMMEND,
                 HomeTabs.KEY_POPULAR,
+                HomeTabs.KEY_WEEKLY,
                 HomeTabs.KEY_BANGUMI,
                 HomeTabs.KEY_CINEMA,
             )
 
-        assertEquals(legacyKeys, HomeTabs.visibleTabs(emptyList()).map { it.key })
-        assertEquals(legacyKeys, HomeTabs.selectedKeysForUi(emptyList()))
+        assertEquals(defaultKeys, HomeTabs.visibleTabs(emptyList()).map { it.key })
+        assertEquals(defaultKeys, HomeTabs.selectedKeysForUi(emptyList()))
     }
 
     @Test
@@ -25,7 +26,7 @@ class HomeTabsTest {
             HomeTabs.visibleTabs(listOf(HomeTabs.KEY_BANGUMI_CALENDAR, HomeTabs.KEY_POPULAR)).map { it.key },
         )
         assertEquals(
-            listOf(HomeTabs.KEY_RECOMMEND, HomeTabs.KEY_POPULAR, HomeTabs.KEY_BANGUMI, HomeTabs.KEY_CINEMA),
+            listOf(HomeTabs.KEY_RECOMMEND, HomeTabs.KEY_POPULAR, HomeTabs.KEY_WEEKLY, HomeTabs.KEY_BANGUMI, HomeTabs.KEY_CINEMA),
             HomeTabs.selectedKeysForUi(emptyList()),
         )
     }

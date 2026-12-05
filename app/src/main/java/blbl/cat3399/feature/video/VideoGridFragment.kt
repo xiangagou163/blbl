@@ -57,6 +57,7 @@ class VideoGridFragment : Fragment(), RefreshKeyHandler, TabSwitchFocusTarget {
 
     private val source: String by lazy { requireArguments().getString(ARG_SOURCE) ?: SRC_POPULAR }
     private val rid: Int by lazy { requireArguments().getInt(ARG_RID, 0) }
+    private val regionKeyword: String by lazy { requireArguments().getString(ARG_REGION_KEYWORD).orEmpty() }
     private val searchKeyword: String by lazy { requireArguments().getString(ARG_SEARCH_KEYWORD).orEmpty().trim() }
 
     private val loadedStableKeys = HashSet<String>()
@@ -495,14 +496,23 @@ class VideoGridFragment : Fragment(), RefreshKeyHandler, TabSwitchFocusTarget {
     private suspend fun fetchVisiblePage(key: PagingKey): FetchedPage {
         val ps = 24
         var currentKey = key
+        var emptyPages = 0
         while (true) {
             val rawPage = fetchRawPage(currentKey, ps)
             val visibleItems = VideoCardVisibilityFilter.filterVisibleFresh(rawPage.items, loadedStableKeys)
-            if (visibleItems.isNotEmpty() || !rawPage.hasMore || rawPage.nextKey == currentKey || rawPage.items.isEmpty()) {
+            if (visibleItems.isNotEmpty() || !rawPage.hasMore || rawPage.nextKey == currentKey) {
                 return FetchedPage(
                     items = visibleItems,
                     nextKey = rawPage.nextKey,
                     hasMore = rawPage.hasMore,
+                )
+            }
+            emptyPages++
+            if (emptyPages >= MAX_EMPTY_PAGES) {
+                return FetchedPage(
+                    items = emptyList(),
+                    nextKey = rawPage.nextKey,
+                    hasMore = false,
                 )
             }
             currentKey = rawPage.nextKey
@@ -533,7 +543,7 @@ class VideoGridFragment : Fragment(), RefreshKeyHandler, TabSwitchFocusTarget {
             }
 
             SRC_REGION -> {
-                val res = BiliApi.regionRankPage(rid = rid, pn = key.page, ps = ps)
+                val res = BiliApi.regionRankPage(rid = rid, pn = key.page, ps = ps, keyword = regionKeyword)
                 FetchedPage(
                     items = res.items,
                     nextKey = key.copy(page = key.page + 1),
@@ -593,19 +603,25 @@ class VideoGridFragment : Fragment(), RefreshKeyHandler, TabSwitchFocusTarget {
     companion object {
         private const val ARG_SOURCE = "source"
         private const val ARG_RID = "rid"
+        private const val ARG_REGION_KEYWORD = "region_keyword"
         private const val ARG_SEARCH_KEYWORD = "search_keyword"
 
         const val SRC_RECOMMEND = "recommend"
         const val SRC_POPULAR = "popular"
         const val SRC_REGION = "region"
         const val SRC_SEARCH = "search"
+        private const val MAX_EMPTY_PAGES = 3
 
         fun newRecommend() = VideoGridFragment().apply { arguments = Bundle().apply { putString(ARG_SOURCE, SRC_RECOMMEND) } }
         fun newPopular() = VideoGridFragment().apply { arguments = Bundle().apply { putString(ARG_SOURCE, SRC_POPULAR) } }
-        fun newRegion(rid: Int) = VideoGridFragment().apply {
+        fun newRegion(
+            rid: Int,
+            keyword: String = "",
+        ) = VideoGridFragment().apply {
             arguments = Bundle().apply {
                 putString(ARG_SOURCE, SRC_REGION)
                 putInt(ARG_RID, rid)
+                putString(ARG_REGION_KEYWORD, keyword)
             }
         }
 
