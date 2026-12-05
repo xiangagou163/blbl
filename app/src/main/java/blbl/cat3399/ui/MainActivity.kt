@@ -391,18 +391,24 @@ class MainActivity : BaseActivity(), SidebarFocusHost, SearchNavigationHost {
                 if (dispatchRefreshKeyToCurrentPage()) return true
             }
 
-            val focused = currentFocus
+            var focused = currentFocus
             if (focused == null && isNavKey(event.keyCode)) {
-                // During adapter updates, focus can be temporarily lost. If we were in main very
-                // recently, keep the event consumed (and keep focus-escape guards active) instead
-                // of forcing focus back into sidebar.
-                val now = SystemClock.uptimeMillis()
-                if (now - lastMainFocusAtMs <= 1_000L) {
+                val recovered = focusMainFromSidebar()
+                val restored = currentFocus
+                if (restored != null) {
+                    focused = restored
+                    if (!isDirectionKey(event.keyCode)) return true
+                } else if (recovered) {
+                    return true
+                } else {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastMainFocusAtMs <= 1_000L) {
+                        return true
+                    }
+                    if (event.repeatCount > 0) return true
+                    ensureInitialFocus()
                     return true
                 }
-                if (event.repeatCount > 0) return true
-                ensureInitialFocus()
-                return true
             }
 
             when (event.keyCode) {
@@ -1444,6 +1450,13 @@ class MainActivity : BaseActivity(), SidebarFocusHost, SearchNavigationHost {
     private fun dp(valueDp: Float): Int {
         val dm = resources.displayMetrics
         return (valueDp * dm.density).toInt()
+    }
+
+    private fun isDirectionKey(keyCode: Int): Boolean {
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+            keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+            keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
     }
 
     private fun isNavKey(keyCode: Int): Boolean {

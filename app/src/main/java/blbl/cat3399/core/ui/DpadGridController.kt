@@ -168,8 +168,7 @@ internal class DpadGridController(
                     if (pendingFocusAfterLoadMoreAnchorPos != RecyclerView.NO_POSITION) {
                         clearPendingFocusAfterLoadMore()
                     }
-                    // We intentionally don't add special handling here: let the system focus-search
-                    // move focus out of the RecyclerView (e.g. to tabs/header) if applicable.
+                    if (recoverFocusOntoCardWhileRecyclerFocused()) return@OnKeyListener true
                     false
                 }
 
@@ -179,6 +178,15 @@ internal class DpadGridController(
                     if (pendingFocusAfterLoadMoreAnchorPos != RecyclerView.NO_POSITION) {
                         clearPendingFocusAfterLoadMore()
                     }
+                    if (recoverFocusOntoCardWhileRecyclerFocused()) return@OnKeyListener true
+                    false
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                -> {
+                    if (recoverFocusOntoCardWhileRecyclerFocused()) return@OnKeyListener true
                     false
                 }
 
@@ -449,6 +457,37 @@ internal class DpadGridController(
     private fun markVerticalNav(direction: Int) {
         lastVerticalNavAtMs = SystemClock.uptimeMillis()
         lastVerticalNavDirection = direction
+    }
+
+    private fun recoverFocusOntoCardWhileRecyclerFocused(): Boolean {
+        if (!installed) return false
+        if (!config.isEnabled()) return false
+
+        val adapter = recyclerView.adapter ?: return false
+        val itemCount = adapter.itemCount
+        if (itemCount <= 0) return false
+
+        val focused = recyclerView.rootView?.findFocus()
+        if (focused != null && focused !== recyclerView && FocusTreeUtils.isDescendantOf(focused, recyclerView)) {
+            return false
+        }
+
+        val visibleAnchor =
+            lastKnownFocusedAdapterPos.takeIf { it in 0 until itemCount && isAdapterPositionPartiallyVisible(it) }
+                ?: (firstVisibleAdapterPosition() ?: RecyclerView.NO_POSITION).takeIf { it in 0 until itemCount }
+        val anchor =
+            visibleAnchor
+                ?: lastKnownFocusedAdapterPos.takeIf { it in 0 until itemCount }
+                ?: return false
+
+        unparkFocusInRecyclerViewIfNeeded()
+        scrollAndFocusAdapterPosition(anchor, smooth = false)
+        return true
+    }
+
+    private fun isAdapterPositionPartiallyVisible(position: Int): Boolean {
+        val itemView = recyclerView.findViewHolderForAdapterPosition(position)?.itemView ?: return false
+        return isPartiallyVisibleInRecycler(itemView)
     }
 
     private fun rememberLastKnownFocus(position: Int) {
