@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
@@ -28,6 +29,7 @@ import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.log.LogExporter
 import blbl.cat3399.core.log.LogUploadClient
 import blbl.cat3399.core.net.BiliClient
+import blbl.cat3399.core.net.LanShareServer
 import blbl.cat3399.core.prefs.AppConfigBackup
 import blbl.cat3399.core.prefs.AppPrefs
 import blbl.cat3399.core.history.PlaybackHistoryMode
@@ -40,9 +42,11 @@ import blbl.cat3399.core.prefs.PlayerPlaybackModes
 import blbl.cat3399.core.prefs.PlayerCustomShortcutsStore
 import blbl.cat3399.core.ui.AppToast
 import blbl.cat3399.core.ui.Immersive
+import blbl.cat3399.core.ui.QrCodeUtil
 import blbl.cat3399.core.ui.popup.AppPopup
 import blbl.cat3399.core.ui.popup.PopupAction
 import blbl.cat3399.core.ui.popup.PopupActionRole
+import blbl.cat3399.core.ui.popup.PopupHandle
 import blbl.cat3399.core.update.ApkUpdateFlow
 import blbl.cat3399.core.update.ApkUpdater
 import blbl.cat3399.feature.player.engine.IjkPlayerPlugin
@@ -64,6 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,6 +79,8 @@ import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
 import org.json.JSONObject
+
+private const val LAN_SHARE_TIMEOUT_MS = 5 * 60 * 1000L
 
 class SettingsInteractionHandler(
     private val activity: SettingsActivity,
@@ -97,6 +104,9 @@ class SettingsInteractionHandler(
     private var clearCacheJob: Job? = null
     private var cacheSizeJob: Job? = null
     private var configTransferJob: Job? = null
+    private var lanShareServer: LanShareServer? = null
+    private var lanSharePopup: PopupHandle? = null
+    private var lanShareTimeoutJob: Job? = null
     private var pendingDocumentExport: ((Uri) -> Unit)? = null
 
     fun onSectionShown(sectionName: String) {
@@ -129,6 +139,12 @@ class SettingsInteractionHandler(
     fun onImportConfigSelected(uri: Uri?) {
         if (uri == null) return
         importConfigFromUri(uri)
+    }
+
+    fun onDestroy() {
+        stopLanShareServer()
+        lanSharePopup?.dismiss()
+        lanSharePopup = null
     }
 
     private fun exportLogsToUri(
@@ -212,6 +228,196 @@ class SettingsInteractionHandler(
             tv.text = "可导出当前配置，也可选包含已保存帐号和登录状态；导入时会按文件内容整包覆盖。"
             tv
         }
+    }
+
+    private fun showLanConfigTransferDialog() {
+        AppPopup.custom(
+            context = activity,
+            title = "局域网导入/导出配置",
+            cancelable = true,
+            actions =
+                listOf(
+                    PopupAction(role = PopupActionRole.NEUTRAL, text = "导出配置") {
+                        startLanConfigExport(AppConfigBackup.ExportMode.CONFIG_ONLY)
+                    },
+                    PopupAction(role = PopupActionRole.NEUTRAL, text = "导入配置") {
+                        startLanConfigImport()
+                    },
+                    PopupAction(role = PopupActionRole.NEUTRAL, text = "导出配置与登录状态") {
+                        confirmLanCredentialExport()
+                    },
+                    PopupAction(role = PopupActionRole.NEGATIVE, text = "关闭"),
+                ),
+            preferredActionRole = PopupActionRole.NEUTRAL,
+            autoFocus = true,
+        ) { dialogContext ->
+            val tv =
+                LayoutInflater.from(dialogContext)
+                    .inflate(R.layout.view_popup_message, null, false) as TextView
+            tv.text =
+                "手机或电脑和电视连同一个 WiFi，扫码或在浏览器打开显示的地址：导出时下载配置文件，导入时上传配置文件。\n\n" +
+                    "导入会在电视上再次确认。含登录态的文件等同于账号凭据，请只在可信网络使用。"
+            tv
+        }
+    }
+
+    private fun confirmLanCredentialExport() {
+        AppPopup.confirm(
+            context = activity,
+            title = "导出配置与登录状态",
+            message =
+                "文件会包含 Web Cookie、App access_key 和已保存账号。\n" +
+                    "任何拿到文件的人都能登录你的 B 站账号，直到凭据过期。\n\n" +
+                    "只在可信的家庭 WiFi 下导出，导出后立即关闭传输窗口。",
+            positiveText = "继续导出",
+            negativeText = "取消",
+            onPositive = {
+                startLanConfigExport(AppConfigBackup.ExportMode.CONFIG_WITH_CREDENTIALS)
+            },
+        )
+    }
+
+    private fun startLanConfigExport(mode: AppConfigBackup.ExportMode) {
+        if (!ensureConfigTransferIdle()) return
+        stopLanShareServer()
+        configTransferJob =
+            launchIoJob(
+                startToast = exportStartToast(mode),
+                failureLogMessage = "prepare lan config export failed",
+                failureToastPrefix = "导出失败",
+                work = { prepareConfigExport(mode) },
+            ) { prepared ->
+                val server =
+                    LanShareServer(
+                        download =
+                            LanShareServer.DownloadResource.ofBytes(
+                                bytes = prepared.jsonText.toByteArray(Charsets.UTF_8),
+                                fileName = prepared.fileName,
+                                contentType = "application/json",
+                            ),
+                    )
+                val urls = server.start()
+                if (urls.isEmpty()) {
+                    server.stop()
+                    AppLog.w("Settings", "lan share config export start failed")
+                    AppToast.showLong(activity, "启动局域网服务失败：设备没有可用网络")
+                    return@launchIoJob
+                }
+                lanShareServer = server
+                val withCredentials = mode == AppConfigBackup.ExportMode.CONFIG_WITH_CREDENTIALS
+                showLanShareDialog(
+                    urls = urls,
+                    title = if (withCredentials) "局域网导出配置与登录状态" else "局域网导出配置",
+                    hint =
+                        "手机/电脑连接同一 WiFi，扫码或访问上方地址下载配置文件。" +
+                            "关闭窗口后服务停止；打不开时检查路由器是否开启 AP 隔离。" +
+                            if (withCredentials) {
+                                "\n文件包含登录状态，请立即下载并妥善保管。"
+                            } else {
+                                ""
+                            },
+                )
+            }
+    }
+
+    private fun startLanConfigImport() {
+        if (!ensureConfigTransferIdle()) return
+        stopLanShareServer()
+        val server =
+            LanShareServer(
+                upload =
+                    LanShareServer.UploadResource(
+                        label = "配置",
+                        accept = { body -> handleLanImportUpload(body) },
+                    ),
+            )
+        val urls = server.start()
+        if (urls.isEmpty()) {
+            server.stop()
+            AppLog.w("Settings", "lan share config import start failed")
+            AppToast.showLong(activity, "启动局域网服务失败：设备没有可用网络")
+            return
+        }
+        lanShareServer = server
+        showLanShareDialog(
+            urls = urls,
+            title = "局域网导入配置",
+            hint =
+                "手机/电脑连接同一 WiFi，扫码或访问上方地址，选择 blbl 配置文件上传。" +
+                    "电视端确认后生效并重启。关闭窗口后服务停止。",
+        )
+    }
+
+    /** Runs on the share server worker thread: parse and validate the uploaded bytes. */
+    private fun handleLanImportUpload(body: ByteArray): LanShareServer.UploadResponse {
+        val text = body.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+        val parsed =
+            try {
+                AppConfigBackup.parse(text)
+            } catch (e: Exception) {
+                AppLog.w("Settings", "lan import config rejected", e)
+                return LanShareServer.UploadResponse.Rejected(e.message ?: "解析失败")
+            }
+        activity.runOnUiThread {
+            lanSharePopup?.dismiss()
+            lanSharePopup = null
+            showImportConfigConfirmDialog(parsed)
+        }
+        return LanShareServer.UploadResponse.Accepted("上传成功，请在电视上确认")
+    }
+
+    private fun stopLanShareServer() {
+        lanShareTimeoutJob?.cancel()
+        lanShareTimeoutJob = null
+        lanShareServer?.stop()
+        lanShareServer = null
+    }
+
+    private fun showLanShareDialog(
+        urls: List<String>,
+        title: String,
+        hint: String,
+    ) {
+        lanSharePopup =
+            AppPopup.custom(
+                context = activity,
+                title = title,
+                cancelable = true,
+                actions =
+                    listOf(
+                        PopupAction(role = PopupActionRole.NEGATIVE, text = "停止传输") {
+                            stopLanShareServer()
+                        },
+                    ),
+                preferredActionRole = PopupActionRole.NEGATIVE,
+                onDismiss = {
+                    lanSharePopup = null
+                    stopLanShareServer()
+                },
+            ) { ctx ->
+                val view = LayoutInflater.from(ctx).inflate(R.layout.view_popup_lan_share, null, false)
+                val ivQr = view.findViewById<ImageView>(R.id.iv_qr)
+                val tvUrl = view.findViewById<TextView>(R.id.tv_url)
+                val tvHint = view.findViewById<TextView>(R.id.tv_hint)
+                val sizePx = (220 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+                ivQr.setImageBitmap(QrCodeUtil.highContrast(urls.first(), sizePx))
+                tvUrl.text = urls.joinToString("\n")
+                tvHint.text = hint
+                view
+            }
+        if (lanSharePopup == null) {
+            stopLanShareServer()
+            return
+        }
+        lanShareTimeoutJob =
+            activity.lifecycleScope.launch {
+                delay(LAN_SHARE_TIMEOUT_MS)
+                if (lanShareServer != null) {
+                    AppToast.showLong(activity, "局域网传输已超时关闭")
+                    lanSharePopup?.dismiss()
+                    stopLanShareServer()
+                }
+            }
     }
 
     private fun startConfigExport(mode: AppConfigBackup.ExportMode) {
@@ -741,6 +947,7 @@ class SettingsInteractionHandler(
             SettingId.GaiaVgate -> showGaiaVgateDialog(state.currentSectionIndex, entry.id)
             SettingId.ClearCache -> showClearCacheDialog(state.currentSectionIndex, entry.id)
             SettingId.ConfigTransfer -> showConfigTransferDialog()
+            SettingId.LanConfigTransfer -> showLanConfigTransferDialog()
             SettingId.ClearLogin -> showClearLoginDialog(state.currentSectionIndex, entry.id)
             SettingId.ExportLogs -> {
                 val prepared = prepareLogsExport()

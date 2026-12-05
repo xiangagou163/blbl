@@ -231,6 +231,12 @@ class SettingsRenderer(
                     SettingEntry(SettingId.GaiaVgate, "风控验证", gaiaVgateStatusText(), "播放被拦截后可在此手动完成人机验证"),
                     SettingEntry(SettingId.ClearCache, "清理缓存", cacheSizeText(), null),
                     SettingEntry(SettingId.ConfigTransfer, "导出/入配置", "打开", null),
+                    SettingEntry(
+                        SettingId.LanConfigTransfer,
+                        "局域网导入/导出配置",
+                        "打开",
+                        "同一 WiFi 下用手机或电脑扫码传配置文件",
+                    ),
                     SettingEntry(SettingId.ClearLogin, "清除登录", loginStatusText(), null),
                 )
 
