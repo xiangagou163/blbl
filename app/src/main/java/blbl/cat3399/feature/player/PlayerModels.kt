@@ -66,6 +66,7 @@ internal sealed interface Playable {
         val videoUrl: String,
         val videoUrlCandidates: List<String>,
         val videoMediaRequestProfile: VideoMediaRequestProfile,
+        val videoTrackInfo: DashTrackInfo,
         val qn: Int,
         val codecid: Int,
         val isDolbyVision: Boolean,
