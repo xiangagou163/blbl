@@ -1214,6 +1214,7 @@ class PlayerActivity : BaseActivity() {
         qn: Int,
         fnval: Int,
         tryLook: Boolean,
+        forceRefresh: Boolean = false,
     ): VideoPlayStream {
         val safeBvid = bvid.trim()
         val safeAid = aid?.takeIf { it > 0 }
@@ -1244,12 +1245,38 @@ class PlayerActivity : BaseActivity() {
                     preferCodec = session.preferCodec,
                 )
             }
-        PlayerPlayStreamCache.get(request)?.let { return it }
+        val cacheSource = BiliClient.prefs.apiSource
+        val cacheAccount = playStreamCacheAccount()
+        if (!forceRefresh) {
+            PlayerPlayStreamCache.get(
+                request = request,
+                source = cacheSource,
+                account = cacheAccount,
+            )?.let { return it }
+        }
         val stream = BiliApi.playUrl(request)
         if (stream.hasPlayableStream()) {
-            PlayerPlayStreamCache.put(request, stream)
+            PlayerPlayStreamCache.put(
+                request = request,
+                stream = stream,
+                source = cacheSource,
+                account = cacheAccount,
+            )
+        } else if (forceRefresh) {
+            PlayerPlayStreamCache.remove(
+                request = request,
+                source = cacheSource,
+                account = cacheAccount,
+            )
         }
         return stream
+    }
+
+    private fun playStreamCacheAccount(): String {
+        val mid =
+            BiliClient.prefs.appAuthSession?.mid?.takeIf { it > 0L }
+                ?: BiliClient.cookies.getCookieValue("DedeUserID")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+        return mid?.let { "mid:$it" }.orEmpty()
     }
 
     private fun shouldAttemptTryLookFallback(stream: VideoPlayStream): Boolean {
@@ -1329,6 +1356,7 @@ class PlayerActivity : BaseActivity() {
         qn: Int,
         fnval: Int,
         constraints: PlaybackConstraints,
+        forceRefreshPlayStream: Boolean = false,
     ): PlayFetchResult {
         val riskContext =
             buildPlayUrlRiskContext(
@@ -1351,6 +1379,7 @@ class PlayerActivity : BaseActivity() {
                     qn = qn,
                     fnval = fnval,
                     tryLook = true,
+                    forceRefresh = forceRefreshPlayStream,
                 )
             } catch (t: Throwable) {
                 AppLog.e("Player", "risk-control try_look request failed reason=$reason context: $riskContext", t)
@@ -1373,7 +1402,7 @@ class PlayerActivity : BaseActivity() {
             )
             val stream = fallbackStream.withRiskControl(code = riskCode, message = riskMessage)
             return try {
-                val playable = pickPlayable(stream, constraints)
+                val playable = pickPlayable(stream, constraints, forceRefreshPlayStream = forceRefreshPlayStream)
                 PlayFetchResult(stream = stream, playable = playable)
             } catch (t: Throwable) {
                 AppLog.e("Player", "risk-control try_look fallback failed reason=$reason context: $riskContext", t)
@@ -1391,6 +1420,7 @@ class PlayerActivity : BaseActivity() {
                     qn = qn,
                     fnval = fnval,
                     tryLook = false,
+                    forceRefresh = forceRefreshPlayStream,
                 )
             } catch (t: Throwable) {
                 val e = t as? BiliApiException
@@ -1447,7 +1477,7 @@ class PlayerActivity : BaseActivity() {
             )
         }
 
-        val playable = pickPlayable(primaryStream, constraints)
+        val playable = pickPlayable(primaryStream, constraints, forceRefreshPlayStream = forceRefreshPlayStream)
         return PlayFetchResult(stream = primaryStream, playable = playable)
     }
 
@@ -2838,31 +2868,16 @@ class PlayerActivity : BaseActivity() {
     private fun effectiveTargetAudioIdForLog(): Int = session.targetAudioId.takeIf { it > 0 } ?: session.preferAudioId
 
     private fun selectCdnUrls(urls: List<String>, preference: String): List<String> {
-        val candidates = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (candidates.isEmpty()) return emptyList()
-
-        fun hostOf(url: String): String =
-            runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("").lowercase(Locale.US)
-
-        fun isMcdn(url: String): Boolean {
-            val host = hostOf(url)
-            return host.contains("mcdn") && host.contains("bilivideo")
+        val normalized = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (normalized.isEmpty()) return emptyList()
+        val ordered = CdnCandidateOrder.order(normalized, preference)
+        if (ordered != normalized) {
+            AppLog.i(
+                "Player",
+                "cdnOrder preference=$preference hosts=${ordered.joinToString(",") { CdnCandidateOrder.hostOf(it) }}",
+            )
         }
-
-        fun isBilivideo(url: String): Boolean {
-            val host = hostOf(url)
-            return host.contains("bilivideo") && !isMcdn(url)
-        }
-
-        val preferred =
-            when (preference) {
-                AppPrefs.PLAYER_CDN_MCDN -> candidates.filter(::isMcdn)
-                AppPrefs.PLAYER_CDN_BILIVIDEO -> candidates.filter(::isBilivideo)
-                else -> emptyList()
-            }
-        if (preferred.isEmpty()) return candidates
-        val rest = candidates.filterNot { preferred.contains(it) }
-        return preferred + rest
+        return ordered
     }
 
     private fun dashTrackInfoOf(info: VideoTrackInfo): DashTrackInfo =
@@ -2907,7 +2922,11 @@ class PlayerActivity : BaseActivity() {
         return null
     }
 
-    private suspend fun pickPlayable(stream: VideoPlayStream, constraints: PlaybackConstraints): Playable {
+    private suspend fun pickPlayable(
+        stream: VideoPlayStream,
+        constraints: PlaybackConstraints,
+        forceRefreshPlayStream: Boolean = false,
+    ): Playable {
         stream.vVoucher?.let { recordVVoucher(it) }
         val dash = stream.dash
         var dashVideoMetaForFallback: Playable.VideoOnly? = null
@@ -2974,6 +2993,7 @@ class PlayerActivity : BaseActivity() {
                         videoUrl = videoUrl,
                         videoUrlCandidates = videoUrlCandidates,
                         videoMediaRequestProfile = picked.mediaRequestProfile,
+                        videoTrackInfo = dashTrackInfoOf(picked.info),
                         qn = pickedQnFinal,
                         codecid = pickedCodecid,
                         isDolbyVision = pickedIsDolbyVision,
@@ -3098,6 +3118,7 @@ class PlayerActivity : BaseActivity() {
                 qn = 127,
                 fnval = 1,
                 tryLook = false,
+                forceRefresh = forceRefreshPlayStream,
             )
         fallbackStream.vVoucher?.let { recordVVoucher(it) }
         val fallbackProgressiveCandidate = firstProgressiveCandidate(fallbackStream)
@@ -3189,11 +3210,18 @@ class PlayerActivity : BaseActivity() {
         resetConstraints: Boolean = true,
         autoPlay: Boolean = true,
         reason: String = "unspecified",
+        forceRefreshPlayStream: Boolean = true,
     ) {
         // Defensive: Player/ExoPlayer must only be accessed on main thread.
         if (Thread.currentThread() !== Looper.getMainLooper().thread) {
             lifecycleScope.launch(Dispatchers.Main.immediate) {
-                reloadStream(keepPosition = keepPosition, resetConstraints = resetConstraints, autoPlay = autoPlay, reason = reason)
+                reloadStream(
+                    keepPosition = keepPosition,
+                    resetConstraints = resetConstraints,
+                    autoPlay = autoPlay,
+                    reason = reason,
+                    forceRefreshPlayStream = forceRefreshPlayStream,
+                )
             }
             return
         }
@@ -3206,6 +3234,7 @@ class PlayerActivity : BaseActivity() {
         AppLog.i(
             "QualitySwitch",
             "reload start reason=$reason keepPosition=$keepPosition resetConstraints=$resetConstraints autoPlay=$autoPlay " +
+                "forceRefreshPlayStream=$forceRefreshPlayStream " +
                 "savedPos=$pos currentQn=${session.actualQn} targetQn=${session.targetQn} seamlessSource=${engine.isSeamlessQualitySource}",
         )
         lifecycleScope.launch {
@@ -3225,6 +3254,7 @@ class PlayerActivity : BaseActivity() {
                         qn = qn,
                         fnval = fnval,
                         constraints = playbackConstraints,
+                        forceRefreshPlayStream = forceRefreshPlayStream,
                     )
                 val positionBeforeCommit = engine.currentPosition
                 AppLog.i(
